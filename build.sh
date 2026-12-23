@@ -7,7 +7,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/classes"
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$work/classes" Main.java
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d "$work/classes" Main.java
 d8 --min-api 31 --lib "$jar" --output "$work" "$work"/classes/in/sinfig/*.class
 aapt2 compile --dir res -o "$work/resources.zip"
 aapt2 link -I "$jar" --manifest AndroidManifest.xml -o "$work/raw.apk" "$work/resources.zip"
