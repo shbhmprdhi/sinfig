@@ -19,7 +19,25 @@ public class Main extends Activity implements SensorEventListener {
     SharedPreferences prefs;
     Dial dial;
     TextView network,pose,metrics,hint,best,guide;
-    Button zero;
+    Button zero,lock;
+    TextView learning;
+    int lean,leanAnchor,count;
+    boolean reliable;
+    String sampling="";
+    long previous;
+    int[] levels=new int[3],sinrs=new int[3],rsrqs=new int[3];
+    int median(int[] a){
+        int[] copy=a.clone();
+        java.util.Arrays.sort(copy);
+        return copy[1];
+    }
+    int qualityScore(int[] a){
+        for(int n:a)if(n==NA)return -200;
+        return median(a);
+    }
+    void restart(){
+        still=now();anchor=heading;elevation=tilt;leanAnchor=lean;count=0;
+    }
     int heading,tilt,power=NA,quality=NA,noise=NA,anchor,elevation;
     long still,last;
     boolean ready,active,registered;
@@ -74,16 +92,33 @@ public class Main extends Activity implements SensorEventListener {
         metrics=line(card,"",14,grey);
         best=line(card,"",19,ink);best.setTypeface(Typeface.DEFAULT_BOLD);
         guide=line(card,"",15,green);
-        zero=button(card,"Set zero here",green,Color.WHITE);
+        learning=line(card,"",14,grey);
+        lock=button(card,"Lock best direction",green,Color.WHITE);
+        lock.setOnClickListener(v->{
+            String k=key();
+            if(k.equals("lock"))prefs.edit().remove("lock").apply();
+            else if(prefs.contains(k)){
+                SharedPreferences.Editor edit=prefs.edit().putString("lockedRadio",k);
+                for(String suffix:new String[]{"","h","t","l","s","q"})
+                    edit.putInt("lock"+suffix,prefs.getInt(k+suffix,0));
+                edit.apply();
+            }
+            refresh();
+        });
+        zero=button(card,"Set zero here",mint,green);
         zero.setOnClickListener(v->{if(fresh()){base=power;reference=band;refresh();}});
         button(card,"Clear saved angles",mint,green).setOnClickListener(v->{
-            prefs.edit().clear().apply();refresh();
+            new AlertDialog.Builder(this).setTitle("Forget all saved directions?")
+                .setMessage("This clears the lock and both 5G and LTE records.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,i)->{
+                    prefs.edit().clear().apply();restart();refresh();
+                }).show();
         });
-        line(body,"Rotate slowly. Pause for a fresh reading.\nGreen arrow returns to the strongest saved angle.",13,grey);
+        line(body,"Stay in the same spot. Match all three angles.\nPositive lean raises the right edge. Clear records when moving to a new spot.",13,grey);
         setContentView(scroll);
     }
     protected void onResume(){
-        super.onResume();active=true;last=-1;ready=false;power=quality=noise=NA;band="";
+        super.onResume();active=true;last=-1;previous=-1000;count=0;ready=false;power=quality=noise=NA;band="";
         sensors.registerListener(this,sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR),SensorManager.SENSOR_DELAY_UI);
         try{phone.registerTelephonyCallback(getMainExecutor(),radio);registered=true;}
         catch(RuntimeException ex){band="Signal access unavailable";}
@@ -107,10 +142,12 @@ public class Main extends Activity implements SensorEventListener {
         SensorManager.getRotationMatrixFromVector(matrix,e.values);
         heading=(360+(int)Math.round(Math.toDegrees(Math.atan2(-matrix[3],matrix[0]))))%360;
         tilt=(int)Math.round(Math.toDegrees(Math.atan2(matrix[7],matrix[8])));
-        if(!ready||Math.abs(diff(heading,anchor))>5||Math.abs(diff(tilt,elevation))>5){
-            still=now();anchor=heading;elevation=tilt;
-        }
-        ready=true;refresh();
+        lean=(int)Math.round(Math.toDegrees(Math.asin(Math.max(-1f,Math.min(1f,matrix[6])))));
+        boolean ok=e.accuracy!=SensorManager.SENSOR_STATUS_UNRELIABLE &&
+            (e.values.length<5||e.values[4]<0||e.values[4]<=Math.toRadians(20)) && Math.abs(lean)<80;
+        if(!ready||!ok||!reliable||Math.abs(diff(heading,anchor))>4||
+            Math.abs(diff(tilt,elevation))>4||Math.abs(lean-leanAnchor)>4)restart();
+        reliable=ok;ready=true;refresh();
     }
     class Radio extends TelephonyCallback implements TelephonyCallback.SignalStrengthsListener {
         public void onSignalStrengthsChanged(SignalStrength s){
@@ -126,30 +163,57 @@ public class Main extends Activity implements SensorEventListener {
             }
             last=s.getTimestampMillis();
             if(power!=NA&&!band.equals(reference)){reference=band;base=power;}
-            if(ready&&fresh()&&last-still>=1800&&power!=NA&&power>prefs.getInt(band,-200))
-                save(band,power,heading,tilt);
+            if(!sampling.equals(band)||last-previous>30000||power==NA)count=0;
+            sampling=band;
+            if(ready&&reliable&&fresh()&&last-still>=1500&&last-previous>=400){
+                previous=last;
+                levels[count]=power;sinrs[count]=noise;rsrqs[count]=quality;
+                if(++count==3){
+                    record(median(levels),qualityScore(sinrs),qualityScore(rsrqs));
+                    count=0;
+                }
+            }
             refresh();
         }
     }
-    void save(String key,int score,int h,int t){
-        prefs.edit().putInt(key,score).putInt(key+"h",h).putInt(key+"t",t).apply();
+    void record(int p,int sn,int q){
+        int old=prefs.getInt(band,-200),os=prefs.getInt(band+"s",-200),oq=prefs.getInt(band+"q",-200);
+        boolean better=p>old || (p==old && (sn>os || (sn==os && q>oq)));
+        SharedPreferences.Editor edit=prefs.edit().putString("recent",band);
+        if(better)edit.putInt(band,p).putInt(band+"h",heading).putInt(band+"t",tilt)
+            .putInt(band+"l",lean).putInt(band+"s",sn).putInt(band+"q",q);
+        edit.apply();
     }
     boolean fresh(){return power!=NA&&now()-last<5000;}
-    String key(){return band;}
+    String liveKey(){return power==NA?prefs.getString("recent",""):band;}
+    String key(){return prefs.contains("lock")?"lock":liveKey();}
     int gain(){return power==NA||base==NA?0:power-base;}
     void refresh(){
         String k=key();
         int h=prefs.getInt(k+"h",0),t=prefs.getInt(k+"t",0);
         network.setText(power==NA?(band.isEmpty()?"Waiting for 5G or LTE":band):band+(fresh()?"   •   Updated ":"   •   Last report ")+Math.max(0,now()-last)/1000+"s ago");
-        pose.setText(ready?heading+"° magnetic     ·     Tilt "+tilt+"°":"Waiting for orientation");
+        pose.setText(ready?heading+"°   ·   Tilt "+tilt+"°   ·   Lean "+lean+"°":"Waiting for orientation");
         hint.setText(power==NA?"Waiting for signal":!fresh()?"Reading paused · waiting for modem":"RSRP  "+power+" dBm    ·    Zero  "+base+" dBm");
         metrics.setText("RSRP  "+value(power)+" dBm\nRSRQ  "+value(quality)+" dB       SINR  "+value(noise)+" dB");
+        boolean locked=k.equals("lock");
+        String live=liveKey();
+        String target=locked?prefs.getString("lockedRadio",""):k;
+        String progress=!ready?"Waiting for motion sensor":!reliable?
+            (Math.abs(lean)>=80?"Hold in portrait for compass guidance":"Compass uncertain · move in a figure eight"):
+            now()-still<1500?"Hold still…":!fresh()?"Waiting for a fresh radio report":"Sampling";
         if(prefs.contains(k)){
-            int n=prefs.getInt(k,0),dh=diff(h,heading),dt=diff(t,tilt);
-            best.setText(("Best "+k+"  "+n+" dBm")+"\n"+h+"°   ·   Tilt "+t+"°");
-            guide.setText(!ready?"":Math.abs(dh)>5?(dh>0?"Turn right ":"Turn left ")+Math.abs(dh)+"°":
-                Math.abs(dt)>5?"Adjust tilt by "+(dt>0?"+":"")+dt+"°":"Aligned with saved angle");
-        }else{best.setText("Find your best angle");guide.setText("Pause at each angle for a fresh reading");}
+            int n=prefs.getInt(k,0),l=prefs.getInt(k+"l",0);
+            int dh=diff(h,heading),dt=diff(t,tilt),dl=l-lean;
+            best.setText((locked?"Locked  ":"Best  ")+target+"   "+n+" dBm\n"+h+"°   ·   Tilt "+t+"°   ·   Lean "+l+"°");
+            guide.setText(!ready||!reliable?"Guidance paused":Math.abs(dh)>4?(dh>0?"Turn right ":"Turn left ")+Math.abs(dh)+"°":
+                Math.abs(dt)>4?"Adjust tilt by "+(dt>0?"+":"")+dt+"°":
+                Math.abs(dl)>4?(dl>0?"Raise right edge ":"Lower right edge ")+Math.abs(dl)+"°":
+                "Angles matched"+(fresh()&&band.equals(target)?"   ·   "+(power-n>=0?"+":"")+(power-n)+" dB vs saved":""));
+        }else{best.setText("Find your best angle");guide.setText("Pause for three fresh reports at each angle");}
+        learning.setText(progress+"   ·   "+count+"/3"+(locked&&prefs.contains(live)?
+            "\nBest "+live+"  "+prefs.getInt(live,0)+" dBm at "+prefs.getInt(live+"h",0)+"°":""));
+        lock.setEnabled(prefs.contains(k));lock.setAlpha(lock.isEnabled()?1f:.5f);
+        lock.setText(locked?"Unlock and follow best":"Lock best direction");
         zero.setEnabled(fresh());zero.setAlpha(fresh()?1f:.5f);
         dial.invalidate();
     }
@@ -187,6 +251,7 @@ public class Main extends Activity implements SensorEventListener {
             p.setStyle(Paint.Style.FILL);
             label(c,fresh()?"CHANGE":"LAST",-29,12,grey);p.setFakeBoldText(true);
             label(c,power==NA?"—":(gain()>0?"+":"")+gain(),16,44,!fresh()?grey:gain()>0?green:gain()<0?0xffda5439:ink);p.setFakeBoldText(false);label(c,"dB",40,15,grey);
+            if(!ready||!reliable)return;
             c.save();c.rotate(diff(prefs.getInt(key()+"h",heading),heading));
             Path arrow=new Path();arrow.moveTo(0,-116);arrow.lineTo(12,-92);arrow.lineTo(0,-97);arrow.lineTo(-12,-92);arrow.close();
             p.setColor(prefs.contains(key())?green:0xff167df5);c.drawPath(arrow,p);c.restore();
