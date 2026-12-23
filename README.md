@@ -1,9 +1,7 @@
-# Sinfig
+# Sinfig • cellular signal finder
 
-A handheld cellular signal finder for Android 12–16. Set Jio as the mobile data SIM. Stay in one spot and rotate slowly, pausing at each angle. Keep the screen facing you when upright. The compass uses magnetic north. Saved directions describe your handset pose at this spot, not a tower bearing.
+Set Jio as your data SIM. Hold the phone still and tap Set zero on a fresh signal report. Rotate slowly in place. +6 dB means received reference signal power increased by 6 dB from zero. Watch the sample age. The modem can pause updates. Pause at each angle for at least two seconds and wait for a new reading before judging it.
 
-Android may report only LTE or withhold quality metrics. Signal reports can lag. Compare several downloads under similar conditions before trusting a peak. Optional tests contact speed.cloudflare.com and use mobile data. No location collection or analytics.
+The green arrow recalls the strongest settled pose. Clear saved angles when moving locations. The reference resets when switching between NR and LTE. Cell changes, reflections, your grip and network conditions can also change RSRP. This measures overall reception, not individual antenna gain or tower direction. No internet, location or analytics.
 
-## Build
-
-Run bash build.sh with JDK 17 and Android SDK 36. GitHub Actions builds on main for this public repo only. Each test APK uses a fresh signing key. Uninstall the previous build before installing a new one (this clears saved readings).
+Build with bash build.sh, JDK 17 and Android SDK 36. Public main builds publish signed test APKs through GitHub Actions. Each build uses a new key. Uninstalling clears saved poses.
