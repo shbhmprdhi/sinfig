@@ -1,0 +1,26 @@
+name: Build Sinfig
+on:
+  push:
+    branches: [main]
+    paths: [Main.java, AndroidManifest.xml, build.sh, '.github/workflows/android.yml', 'res/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    if: github.event.repository.private == false && github.repository == 'shbhmprdhi/sinfig' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and verify
+        run: |
+          export PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          bash build.sh
+      - name: Publish test APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" Sinfig.apk SHA256.txt --target "$GITHUB_SHA" --title "Sinfig · Build $GITHUB_RUN_NUMBER" --notes "Personal test build. Each build has a new signature."
