@@ -1,6 +1,10 @@
 package in.sinfig;
 
 import android.app.*;
+import android.view.*;
+import android.widget.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.content.*;
 import android.hardware.*;
